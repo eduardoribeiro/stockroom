@@ -30,3 +30,4 @@ export interface BayView { id: string; machine_id: string; unit_index: number; s
 export interface RegistryMachine { id: string; name: string; brand: string }
 export interface RegistryStatus { url: string; snapshot: { source: string; sha256: string; fetched_at: string; counts: Record<string, number> } | null; machines: RegistryMachine[] }
 export interface ImportReport { materials_created: number; materials_updated: number; profiles_created: number; profiles_updated: number; skipped: { kind: string; id: string; reason: string }[] }
+export interface SlicerCandidate { file: string; name: string; base: string }

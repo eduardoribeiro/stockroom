@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/tokens", get(list_tokens).post(create_token))
         .route("/tokens/{id}", delete(delete_token))
         .merge(crate::registry::router())
+        .merge(crate::slicer_profiles::router())
         .layer(middleware::from_fn_with_state(state, auth));
     Router::new().route("/health", get(health)).merge(protected)
 }

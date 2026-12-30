@@ -46,7 +46,7 @@ fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> { v.get(k).and_then(Value::as
 
 fn parse(body: &str) -> AppResult<Bundle> {
     let b: Bundle = serde_json::from_str(body).map_err(|e| AppError::BadRequest(format!("not a registry bundle: {e}")))?;
-    if b.version != 1 { return Err(AppError::BadRequest(format!("unsupported registry bundle version {}", b.version))); }
+    if !matches!(b.version, 1 | 2) { return Err(AppError::BadRequest(format!("unsupported registry bundle version {}", b.version))); }
     for (what, list) in [("brand", &b.brands), ("machine", &b.machines), ("material", &b.materials), ("profile", &b.profiles)] {
         if list.iter().any(|x| s(x, "id").is_none()) { return Err(AppError::BadRequest(format!("a {what} has no id"))); }
     }
@@ -90,7 +90,7 @@ async fn apply(db: &SqlitePool, b: &Bundle) -> AppResult<ImportReport> {
     for m in &b.materials {
         let rid = s(m, "id").unwrap();
         let tech = s(m, "tech_type").unwrap_or("fdm");
-        if tech != "fdm" { r.skipped.push(Skipped { kind: "material".into(), id: rid.into(), reason: format!("{tech} is not supported yet") }); continue; }
+        if !matches!(tech, "fdm" | "sla") { r.skipped.push(Skipped { kind: "material".into(), id: rid.into(), reason: format!("{tech} is not supported yet") }); continue; }
         let mut specs = m.get("specs").and_then(Value::as_object).cloned().unwrap_or_default();
         if let Some(v) = m.get("variants") { specs.insert("variants".into(), v.clone()); }
         let brand = s(m, "brand_id").and_then(|id| brands.get(id).copied()).unwrap_or_else(|| s(m, "brand_id").unwrap_or(""));
@@ -167,7 +167,7 @@ async fn store_and_apply(db: &SqlitePool, source: &str, body: String) -> AppResu
 
 // ---------------- fetching ----------------
 
-/// Downloads `fdm.json` from `base` after reading `index.json`, and verifies it against the index's SHA-256.
+/// Downloads `all.json` (FDM and resin) from `base` after reading `index.json`, and verifies it against the index's SHA-256.
 pub async fn fetch(base: &str) -> AppResult<String> {
     let unavailable = |what: &str, e: &dyn std::fmt::Display| AppError::Unavailable(format!("{what}: {e}"));
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("stockroom").build().map_err(|e| unavailable("http client", &e))?;
@@ -183,12 +183,12 @@ pub async fn fetch(base: &str) -> AppResult<String> {
         }
     };
     let index: Value = serde_json::from_slice(&get(format!("{base}/index.json")).await?).map_err(|e| unavailable("index.json", &e))?;
-    let entry = index.pointer("/files/fdm.json").ok_or_else(|| AppError::Unavailable("index.json does not list fdm.json".into()))?;
-    let want = s(entry, "sha256").ok_or_else(|| AppError::Unavailable("index.json has no checksum for fdm.json".into()))?;
-    let bytes = get(format!("{base}/{}", s(entry, "path").unwrap_or("fdm.json"))).await?;
+    let entry = index.pointer("/files/all.json").ok_or_else(|| AppError::Unavailable("index.json does not list all.json".into()))?;
+    let want = s(entry, "sha256").ok_or_else(|| AppError::Unavailable("index.json has no checksum for all.json".into()))?;
+    let bytes = get(format!("{base}/{}", s(entry, "path").unwrap_or("all.json"))).await?;
     let got = hex::encode(Sha256::digest(&bytes));
-    if !got.eq_ignore_ascii_case(want) { return Err(AppError::Unavailable(format!("checksum mismatch for fdm.json (expected {want}, got {got})"))); }
-    String::from_utf8(bytes.to_vec()).map_err(|e| unavailable("fdm.json", &e))
+    if !got.eq_ignore_ascii_case(want) { return Err(AppError::Unavailable(format!("checksum mismatch for all.json (expected {want}, got {got})"))); }
+    String::from_utf8(bytes.to_vec()).map_err(|e| unavailable("all.json", &e))
 }
 
 // ---------------- API ----------------
@@ -209,7 +209,7 @@ pub async fn status(State(st): State<AppState>) -> AppResult<Json<RegistryStatus
     let Some((source, sha256, fetched_at, body)) = row else { return Ok(Json(RegistryStatus { url: registry_url(), snapshot: None, machines: vec![] })) };
     let b = parse(&body)?;
     let brands = brand_names(&b);
-    let machines = b.machines.iter().filter(|m| s(m, "tech_type") == Some("fdm")).map(|m| RegistryMachine {
+    let machines = b.machines.iter().filter(|m| matches!(s(m, "tech_type"), Some("fdm" | "sla"))).map(|m| RegistryMachine {
         id: s(m, "id").unwrap().into(), name: s(m, "name").unwrap_or("").into(),
         brand: s(m, "brand_id").and_then(|i| brands.get(i)).map(|n| (*n).to_owned()).unwrap_or_default(),
     }).collect();
@@ -257,7 +257,7 @@ pub async fn link_machine(db: &SqlitePool, machine: &str, registry_id: Option<&s
     };
     let t = now();
     // Profiles that came from the registry for this machine belong to the old link; drop them, then re-attach.
-    sqlx::query("DELETE FROM profiles WHERE machine_id = ? AND source = 'registry' AND registry_id IS NOT NULL").bind(machine).execute(db).await?;
+    sqlx::query("DELETE FROM profiles WHERE machine_id = ? AND source = 'registry' AND registry_id IS NOT NULL AND registry_id NOT LIKE 'orca:%'").bind(machine).execute(db).await?;
     match caps {
         Some(c) => sqlx::query("UPDATE machines SET registry_id=?, capabilities=?, updated_at=? WHERE id=?").bind(registry_id).bind(c.to_string()).bind(&t).bind(machine).execute(db).await?,
         None => sqlx::query("UPDATE machines SET registry_id=NULL, updated_at=? WHERE id=?").bind(&t).bind(machine).execute(db).await?,

@@ -21,7 +21,7 @@ async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (St
 
 fn bundle() -> Value {
     json!({
-        "version": 1,
+        "version": 2,
         "brands": [{"id": "creality", "name": "Creality"}, {"id": "esun", "name": "eSUN"}],
         "machines": [{
             "schema_version": 1, "id": "creality-k2-plus", "name": "K2 Plus", "brand_id": "creality", "tech_type": "fdm",
@@ -31,8 +31,9 @@ fn bundle() -> Value {
         "materials": [
             {"id": "esun-pla-plus", "name": "PLA+", "brand_id": "esun", "tech_type": "fdm", "material_class": "PLA",
              "specs": {"diameter_mm": 1.75}, "variants": [{"id": "esun-pla-plus-black"}],
-             "provenance": {"source": "seed", "upstream_id": null, "license": "CC0-1.0", "last_synced": "2026-12-30"}},
-            {"id": "elegoo-resin", "name": "Resin", "brand_id": "esun", "tech_type": "sla", "material_class": "RESIN", "specs": {}, "variants": [], "provenance": {}}
+             "provenance": [{"source": "seed", "upstream_id": null, "license": "CC0-1.0", "last_synced": "2026-12-30"}]},
+            {"id": "elegoo-resin", "name": "Resin", "brand_id": "esun", "tech_type": "sla", "material_class": "RESIN", "specs": {}, "variants": [], "provenance": []},
+            {"id": "birch-ply", "name": "Birch ply", "brand_id": "esun", "tech_type": "laser", "material_class": "WOOD", "specs": {}, "variants": [], "provenance": []}
         ],
         "profiles": [
             {"id": "esun-pla-plus--creality-k2-plus", "name": "PLA+ on K2 Plus", "material_id": "esun-pla-plus", "machine_id": "creality-k2-plus", "environment": {}, "settings": {"nozzle_temp_c": 215}},
@@ -48,9 +49,9 @@ async fn import_links_and_is_idempotent() {
     let app = app().await;
     let (s, r) = call(&app, "POST", "/api/v1/registry/import", Some(bundle())).await;
     assert_eq!(s, StatusCode::OK, "{r}");
-    assert_eq!((r["materials_created"].as_u64(), r["profiles_created"].as_u64()), (Some(1), Some(1)));
+    assert_eq!((r["materials_created"].as_u64(), r["profiles_created"].as_u64()), (Some(2), Some(1)));
     let skipped = r["skipped"].as_array().unwrap();
-    assert!(skipped.iter().any(|x| x["id"] == "elegoo-resin" && x["reason"].as_str().unwrap().contains("sla")), "{r}");
+    assert!(skipped.iter().any(|x| x["id"] == "birch-ply" && x["reason"].as_str().unwrap().contains("laser")), "{r}");
     assert!(skipped.iter().any(|x| x["id"] == "esun-pla-plus--creality-k2-plus" && x["reason"].as_str().unwrap().contains("no machine is linked")), "{r}");
 
     let ps = profiles(&app).await;
@@ -61,7 +62,7 @@ async fn import_links_and_is_idempotent() {
     let (_, mats) = call(&app, "GET", "/api/v1/materials", None).await;
     let m = &mats.as_array().unwrap()[0];
     assert_eq!((m["brand"].as_str(), m["registry_id"].as_str()), (Some("eSUN"), Some("esun-pla-plus")));
-    assert_eq!(m["provenance"]["license"], "CC0-1.0");
+    assert_eq!(m["provenance"][0]["license"], "CC0-1.0");
     assert_eq!(m["specs"]["variants"][0]["id"], "esun-pla-plus-black");
 
     // The picker lists only fdm models, with the brand name.
@@ -81,7 +82,7 @@ async fn import_links_and_is_idempotent() {
 
     // Re-importing updates in place.
     let (_, r) = call(&app, "POST", "/api/v1/registry/import", Some(bundle())).await;
-    assert_eq!((r["materials_created"].as_u64(), r["materials_updated"].as_u64(), r["profiles_created"].as_u64(), r["profiles_updated"].as_u64()), (Some(0), Some(1), Some(0), Some(2)));
+    assert_eq!((r["materials_created"].as_u64(), r["materials_updated"].as_u64(), r["profiles_created"].as_u64(), r["profiles_updated"].as_u64()), (Some(0), Some(2), Some(0), Some(2)));
     assert_eq!(profiles(&app).await.len(), 2);
 
     // A second machine on the same model gets its own copy; unlinking removes only that machine's.
@@ -110,7 +111,7 @@ async fn import_links_and_is_idempotent() {
 #[tokio::test]
 async fn rejects_bad_bundles_and_unlinked_machines_need_a_snapshot() {
     let app = app().await;
-    let (s, _) = call(&app, "POST", "/api/v1/registry/import", Some(json!({"version": 2}))).await;
+    let (s, _) = call(&app, "POST", "/api/v1/registry/import", Some(json!({"version": 3}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _) = call(&app, "POST", "/api/v1/registry/import", Some(json!({"version": 1, "materials": [{"name": "no id"}]}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
@@ -121,8 +122,8 @@ async fn rejects_bad_bundles_and_unlinked_machines_need_a_snapshot() {
 }
 
 async fn serve(index_sha: String, fdm: String) -> String {
-    let index = json!({"version": 1, "files": {"fdm.json": {"path": "fdm.json", "sha256": index_sha}}}).to_string();
-    let router = Router::new().route("/v1/index.json", get(move || { let i = index.clone(); async move { i } })).route("/v1/fdm.json", get(move || { let f = fdm.clone(); async move { f } }));
+    let index = json!({"version": 1, "files": {"all.json": {"path": "all.json", "sha256": index_sha}}}).to_string();
+    let router = Router::new().route("/v1/index.json", get(move || { let i = index.clone(); async move { i } })).route("/v1/all.json", get(move || { let f = fdm.clone(); async move { f } }));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
@@ -151,7 +152,7 @@ async fn sync_verifies_the_checksum() {
     std::env::set_var("STOCKROOM_REGISTRY_URL", &url);
     let app = app().await;
     let (s, r) = call(&app, "POST", "/api/v1/registry/sync", None).await;
-    assert_eq!((s, r["materials_created"].as_u64()), (StatusCode::OK, Some(1)), "{r}");
+    assert_eq!((s, r["materials_created"].as_u64()), (StatusCode::OK, Some(2)), "{r}");
     let (_, st) = call(&app, "GET", "/api/v1/registry", None).await;
     assert_eq!(st["snapshot"]["source"], url.as_str());
     std::env::remove_var("STOCKROOM_REGISTRY_URL");

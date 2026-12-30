@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api, del, patch, post } from "../lib/api";
-import type { ApiToken, CreatedToken, ImportReport, Machine, RegistryStatus } from "../lib/types";
+import type { ApiToken, CreatedToken, ImportReport, Machine, RegistryStatus, SlicerCandidate } from "../lib/types";
 import { Card, Empty, btn, btnPrimary, input } from "../components/ui";
 
 const tabs = [
@@ -99,6 +99,7 @@ function Machines() {
 function Registry() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["registry"], queryFn: () => api<RegistryStatus>("/registry") });
+  const { data: machines = [] } = useQuery({ queryKey: ["machines"], queryFn: () => api<Machine[]>("/machines") });
   const [report, setReport] = useState<ImportReport | null>(null);
   const done = (r: ImportReport) => {
     setReport(r);
@@ -135,6 +136,7 @@ function Registry() {
         </div>
         {err && <p className="mt-3 text-sm text-red-400">{err.message}</p>}
       </Card>
+      <SlicerProfiles machines={machines} models={data?.machines ?? []} onDone={done} />
       {report && (
         <Card title="Import result">
           <p className="text-sm text-zinc-300">Materials: {report.materials_created} added, {report.materials_updated} updated. Profiles: {report.profiles_created} added, {report.profiles_updated} updated.</p>
@@ -147,6 +149,62 @@ function Registry() {
         </Card>
       )}
     </div>
+  );
+}
+
+/** Per-printer filament profiles from OrcaSlicer, via SimplyPrint's slicer-profiles-db. */
+function SlicerProfiles({ machines, models, onDone }: { machines: Machine[]; models: { id: string; name: string }[]; onDone: (r: ImportReport) => void }) {
+  const [machineId, setMachineId] = useState("");
+  const [vendor, setVendor] = useState("Creality");
+  const [printer, setPrinter] = useState("");
+  const [found, setFound] = useState<SlicerCandidate[] | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const pick = (id: string) => {
+    setMachineId(id); setFound(null);
+    const m = machines.find((x) => x.id === id);
+    // The linked registry model's name is the best guess at the slicer's printer name; fall back to the machine's own.
+    if (m) setPrinter(models.find((x) => x.id === m.registry_id)?.name ?? m.name);
+  };
+  const search = useMutation({
+    mutationFn: () => post<SlicerCandidate[]>("/slicer-profiles/search", { vendor, printer }),
+    onSuccess: (list) => { setFound(list); setChosen(new Set(list.map((c) => c.file))); },
+  });
+  const run = useMutation({
+    mutationFn: () => post<ImportReport>("/slicer-profiles/import", { machine_id: machineId, vendor, printer, files: [...chosen] }),
+    onSuccess: onDone,
+  });
+  const toggle = (f: string) => setChosen((c) => { const n = new Set(c); if (!n.delete(f)) n.add(f); return n; });
+  const err = search.error ?? run.error;
+  return (
+    <Card title="Slicer profiles (OrcaSlicer)">
+      <p className="text-sm text-zinc-400">Imports a printer's filament profiles (temperatures, fan, flow, pressure advance) from SimplyPrint's <code>slicer-profiles-db</code>, taken from OrcaSlicer's profiles. They are added to the machine you pick. Re-importing updates them in place.</p>
+      <p className="mt-2 text-xs text-zinc-500">Licence: OrcaSlicer's profiles are AGPL-3.0; the SimplyPrint repository states no licence of its own. This data is never added to the openmakerdb registry.</p>
+      <form className="mt-4 flex flex-wrap items-end gap-2 border-t border-zinc-800 pt-4" onSubmit={(e) => { e.preventDefault(); search.mutate(); }}>
+        <select required aria-label="Machine" className={input} value={machineId} onChange={(e) => pick(e.target.value)}>
+          <option value="">Machine…</option>
+          {machines.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <input required aria-label="Vendor" className={`${input} w-32`} placeholder="Vendor" value={vendor} onChange={(e) => { setVendor(e.target.value); setFound(null); }} />
+        <input required aria-label="Printer name in the slicer" className={input} placeholder="Printer, e.g. K2 Plus" value={printer} onChange={(e) => { setPrinter(e.target.value); setFound(null); }} />
+        <button className={btn} disabled={search.isPending || !machineId}>{search.isPending ? "Searching…" : "Find profiles"}</button>
+      </form>
+      {err && <p className="mt-3 text-sm text-red-400">{err.message}</p>}
+      {found && (found.length === 0 ? <p className="mt-3 text-sm text-zinc-400">No profiles for "{printer}". The slicer's printer name must match exactly, e.g. "K2 Plus" or "K1C".</p> : (
+        <div className="mt-3">
+          <div className="flex items-center gap-2 text-sm text-zinc-400">
+            <span>{chosen.size} of {found.length} selected</span>
+            <button className="text-emerald-400 hover:underline" onClick={() => setChosen(new Set(found.map((c) => c.file)))}>all</button>
+            <button className="text-emerald-400 hover:underline" onClick={() => setChosen(new Set())}>none</button>
+          </div>
+          <ul className="mt-2 grid max-h-64 grid-cols-1 gap-x-4 overflow-auto text-sm sm:grid-cols-2">
+            {found.map((c) => (
+              <li key={c.file}><label className="flex items-center gap-2 py-0.5"><input type="checkbox" checked={chosen.has(c.file)} onChange={() => toggle(c.file)} />{c.name}</label></li>
+            ))}
+          </ul>
+          <button className={`${btnPrimary} mt-3`} disabled={run.isPending || chosen.size === 0} onClick={() => run.mutate()}>{run.isPending ? "Importing…" : `Import ${chosen.size} profile${chosen.size === 1 ? "" : "s"}`}</button>
+        </div>
+      ))}
+    </Card>
   );
 }
 

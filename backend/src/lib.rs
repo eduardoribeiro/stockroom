@@ -8,6 +8,7 @@ pub mod error;
 pub mod models;
 pub mod openapi;
 pub mod registry;
+pub mod slicer_profiles;
 pub mod state;
 pub mod ws;
 

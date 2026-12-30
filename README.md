@@ -66,9 +66,9 @@ Printers without a CFS (e.g. K1) get a single "Toolhead" slot to assign a spool 
 
 ## Registry import (openmakerdb)
 
-Settings → Registry downloads `fdm.json` from `STOCKROOM_REGISTRY_URL` (default
+Settings → Registry downloads `all.json` (FDM and resin; bundle versions 1 and 2) from `STOCKROOM_REGISTRY_URL` (default
 `https://eduardoribeiro.github.io/openmakerdb/v1`), verifies it against the SHA-256 in that registry's `index.json`, and imports it.
-Without internet access, upload an `fdm.json` instead.
+Without internet access, upload an `all.json` instead.
 
 - Materials and capability-match profiles are added (or updated in place on re-import) with their `registry_id` and `provenance`.
   Variants are kept under `specs.variants`. Local records are never changed.
@@ -77,3 +77,22 @@ Without internet access, upload an `fdm.json` instead.
   The registry has no entry for your printer? Leave it unlinked and add local profiles.
 - Only FDM records are imported for now; the import report lists everything skipped and why.
 - Editing an imported material or profile is overwritten by the next import. Copy it first if you want to keep changes.
+
+## Slicer profiles (OrcaSlicer via SimplyPrint) — temporary
+
+> **Stopgap.** Catalogue data belongs in [openmakerdb](https://github.com/eduardoribeiro/openmakerdb), which feeds Stockroom. This importer will be removed once openmakerdb carries machine profiles.
+
+Settings → Registry → "Slicer profiles" imports a printer's filament profiles from
+[SimplyPrint/slicer-profiles-db](https://github.com/SimplyPrint/slicer-profiles-db) (OrcaSlicer's profiles).
+Pick a machine, a vendor (e.g. `Creality`) and the printer name as OrcaSlicer spells it (`K2 Plus`, `K1C`), choose the
+profiles, and import. Each file (`CR-PLA @K2 Plus`) becomes a profile on that machine with nozzle / first-layer / bed
+temperature, part fan, max volumetric speed, flow ratio and pressure advance; its filament becomes a material with
+`provenance`. Re-importing updates them in place. Bed temperature is Orca's high-temperature plate value, falling back
+to the textured, engineering and cool plates.
+
+- **Licence:** OrcaSlicer's profiles are AGPL-3.0 and the SimplyPrint repository states no licence of its own, so this
+  is an optional import into *your* Stockroom, never part of the CC0 openmakerdb registry. Records carry that note.
+- Only profiles whose printer name matches exactly are offered; at most 200 are imported at a time.
+- Uses the GitHub API without a token (60 requests/hour; one per search or import). `STOCKROOM_SLICER_PROFILES_API`
+  overrides the API base for mirrors and tests.
+- Only OrcaSlicer is read for now.

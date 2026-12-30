@@ -117,8 +117,11 @@ pub fn environment_score(env: &Value, ambient_c: Option<f64>, humidity: Option<f
         true
     };
     if !check(env.get("ambient_temp_c"), ambient_c) { return None; }
-    if !check(env.get("humidity_pct"), humidity) { return None; }
-    if let (Some(want), Some(have)) = (env.get("enclosure_closed").and_then(Value::as_bool), enclosure_closed) {
+    // v1 keys (`humidity_pct`, `enclosure_closed`) and v2 keys (`relative_humidity_pct`, `enclosure_state`).
+    if !check(env.get("relative_humidity_pct").or_else(|| env.get("humidity_pct")), humidity) { return None; }
+    let want_closed = env.get("enclosure_closed").and_then(Value::as_bool)
+        .or_else(|| env.get("enclosure_state").and_then(Value::as_str).map(|v| v == "closed"));
+    if let (Some(want), Some(have)) = (want_closed, enclosure_closed) {
         if want != have { return None; }
         score += 1;
     }
@@ -174,5 +177,9 @@ mod tests {
         assert_eq!(environment_score(&env, Some(20.0), None, Some(true)), None);
         assert_eq!(environment_score(&env, None, None, None), Some(0));
         assert_eq!(environment_score(&json!({}), Some(20.0), None, None), Some(0));
+        let v2 = json!({"relative_humidity_pct": {"max": 40}, "enclosure_state": "closed"});
+        assert_eq!(environment_score(&v2, None, Some(30.0), Some(true)), Some(2));
+        assert_eq!(environment_score(&v2, None, Some(60.0), Some(true)), None);
+        assert_eq!(environment_score(&v2, None, None, Some(false)), None);
     }
 }
