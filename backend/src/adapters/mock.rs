@@ -2,7 +2,7 @@
 //! It behaves like a real Creality printer: the filament counter drops by ~36 mm just before a
 //! tray swap, every tray reads "not active" for a few ticks while the next one loads, and the
 //! job ends with a final `completed` event.
-use std::time::Duration;
+use std::{sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
 use async_trait::async_trait;
 
@@ -21,7 +21,9 @@ const TOTAL_MM: f64 = 36_000.0;
 const PROGRESS_PER_TICK: f64 = 0.004;
 const TICK: Duration = Duration::from_millis(1000);
 
-pub struct MockAdapter;
+/// `paused` and `cancel` are set by [`PrinterAdapter::send_command`] and read by the simulation loop.
+#[derive(Default)]
+pub struct MockAdapter { paused: AtomicBool, cancel: AtomicBool }
 
 fn approach(cur: f64, target: f64, rate: f64) -> f64 { cur + (target - cur) * rate }
 fn round1(v: f64) -> f64 { (v * 10.0).round() / 10.0 }
@@ -51,8 +53,15 @@ impl PrinterAdapter for MockAdapter {
             chamber = approach(chamber, 38.0, 0.02);
 
             let mut job_state = None;
-            if finished {
+            if self.cancel.swap(false, Ordering::SeqCst) && !finished {
+                job_state = Some("cancelled");
+                finished = true;
+                cooldown = 3;
+                self.paused.store(false, Ordering::SeqCst);
+            } else if finished {
                 if cooldown == 0 { finished = false; started = false; progress = 0.0; used_mm = 0.0; active = Some(0); change = None; } else { cooldown -= 1; }
+            } else if self.paused.load(Ordering::SeqCst) && started {
+                job_state = Some("paused"); // nothing is extruded and nothing advances
             } else if !heating {
                 job_state = Some("running");
                 if let Some(c) = change.as_mut() {
@@ -78,7 +87,7 @@ impl PrinterAdapter for MockAdapter {
                 }
             }
 
-            let state = if finished { MachineState::Idle } else if heating { MachineState::Heating } else { MachineState::Printing };
+            let state = if finished { MachineState::Idle } else if job_state == Some("paused") { MachineState::Paused } else if heating { MachineState::Heating } else { MachineState::Printing };
             let ts = now();
             sink.emit(CockpitEvent::Telemetry(Telemetry {
                 machine_id: id.clone(), state,
@@ -92,7 +101,7 @@ impl PrinterAdapter for MockAdapter {
                     unit_index: 0, name: "CFS".into(), humidity_pct: Some(34.0), temp_c: Some(31.0),
                     slots: DEMO_SLOTS.iter().enumerate().map(|(i, s)| BaySlot {
                         slot_index: i as i64,
-                        state: if active == Some(i) && job_state == Some("running") { SlotState::Active } else { SlotState::Loaded },
+                        state: if active == Some(i) && matches!(job_state, Some("running" | "paused")) { SlotState::Active } else { SlotState::Loaded },
                         material_class: Some(s.1.into()), name: Some(s.0.into()), color_hex: Some(s.2.into()),
                         remaining_g: None, // like a real printer: remaining weight comes from Stockroom's stock records
                     }).collect(),
@@ -112,5 +121,12 @@ impl PrinterAdapter for MockAdapter {
         }
     }
 
-    async fn send_command(&self, _id: &str, _cmd: Command) -> Result<(), AdapterError> { Ok(()) }
+    async fn send_command(&self, _id: &str, cmd: Command) -> Result<(), AdapterError> {
+        match cmd {
+            Command::Pause => self.paused.store(true, Ordering::SeqCst),
+            Command::Resume => self.paused.store(false, Ordering::SeqCst),
+            Command::Cancel => self.cancel.store(true, Ordering::SeqCst),
+        }
+        Ok(())
+    }
 }

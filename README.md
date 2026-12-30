@@ -34,6 +34,10 @@ No Docker? Build and run directly:
 | `STOCKROOM_SEED_DEMO` | `true` (`false` in the image) | seed a demo mock machine into an empty DB |
 | `STOCKROOM_REQUIRE_TOKEN` | `false` | require a bearer token on `/api/v1/*` (create tokens in Settings → Developer) |
 
+## Controlling a print
+
+`POST /api/v1/machines/{id}/commands` with `{"action": "pause" | "resume" | "cancel"}`, or the buttons on the machine cockpit's active-job card (cancel asks for confirmation). `202` means the command was handed to the printer, not that it took effect; `409` means it does not fit the job's current state (e.g. resume while running) or another command was sent less than 10 s ago. A cancelled print that already used filament is stored as `failed` (its filament is still booked); one that used none is `cancelled`.
+
 ## How consumption tracking works
 
 Assign a spool to each slot in the machine cockpit (a spool sits in one slot at a time; assigning it elsewhere moves it). While a print runs, Stockroom books the filament the printer reports (`print_stats.filament_used`) to the spool in the slot that is **positively feeding**, and records each deduction in `stock_adjustments` and on the job. The rules follow the [`filaman-creality-cfs`](../filaman-creality-cfs) driver, which was verified on a K1, K2 and SparkX i7:
@@ -57,6 +61,6 @@ Printers without a CFS (e.g. K1) get a single "Toolhead" slot to assign a spool 
 - Registry (openmakerdb) import is not implemented yet.
 - Consumption tracking has only been exercised with the mock printer and a fake Moonraker server, not yet on a real K1/K2/SparkX i7 print. Compare a print's booked grams with the spool's weight before relying on it.
 - The learned pull-back reserve is kept in memory (it restarts from 120 mm after a restart), and booking a print from the external spool is untested on hardware.
-- `pause`/`resume`/`cancel` exist in the adapter but are not exposed in the API/UI yet. (SparkX i7 firmware never answers pause/resume requests; the adapter does not wait for replies.)
+- Pause/resume/cancel have only been run against the mock and a fake Moonraker, not a real printer. The SparkX i7 is documented to never answer pause/resume and to take about a minute: the API therefore returns `202` once the command is queued and the UI waits for the job state to change. Commands to one machine are spaced at least 10 s apart.
 - Frontend API types in `src/lib/types.ts` are hand-written, not generated from OpenAPI.
 - The Dockerfile has not been built in the authoring environment (Docker unavailable there).

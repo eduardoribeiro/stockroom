@@ -126,3 +126,19 @@ async fn reprinting_a_file_inherits_its_plan() {
     let planned: String = sqlx::query_scalar("SELECT planned_materials FROM jobs WHERE id != 'old'").fetch_one(&st.db).await.unwrap();
     assert!(planned.contains("required_g"));
 }
+
+#[tokio::test]
+async fn pause_and_resume_are_stored_even_though_progress_does_not_move() {
+    let (st, a, _) = setup().await;
+    assign(&st.db, 0, &a).await;
+    consumption::spawn(st.clone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    st.adapters.sink.emit(idle());
+    st.adapters.sink.emit(bays(&[0]));
+    st.adapters.sink.emit(job("running", 0.0, Some((0, 0))));
+    settle(&st, "running").await;
+    st.adapters.sink.emit(job("paused", 10.0, Some((0, 0)))); // same progress (0.5) as before
+    settle(&st, "paused").await;
+    st.adapters.sink.emit(job("running", 20.0, Some((0, 0))));
+    settle(&st, "running").await;
+}

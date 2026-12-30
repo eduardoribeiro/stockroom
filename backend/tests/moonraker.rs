@@ -114,6 +114,12 @@ async fn discovers_subscribes_emits_and_sends_commands() {
         if m == "printer.print.pause" { break; }
     }
     assert!(got.contains(&"printer.print.pause".to_string()), "rpc methods seen: {got:?}");
+    for (cmd, rpc) in [(Command::Resume, "printer.print.resume"), (Command::Cancel, "printer.print.cancel")] {
+        adapter.send_command("m1", cmd).await.unwrap();
+        let mut found = false;
+        while let Ok(Some(m)) = tokio::time::timeout(Duration::from_secs(2), seen.recv()).await { if m == rpc { found = true; break; } }
+        assert!(found, "{rpc} was never sent");
+    }
     mgr.stop("m1");
 }
 

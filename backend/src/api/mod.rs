@@ -3,7 +3,7 @@ use axum::{
     http::{header, StatusCode},
     middleware::{self, Next},
     response::Response,
-    routing::{delete, get, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::{
+    adapters::{Command, CommandError},
     domain::{self, BayContents, MachineCaps, MaterialCheckLine, PlannedMaterial},
     error::{AppError, AppResult},
     models::*,
@@ -26,6 +27,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/stock-items/{id}", get(get_stock).patch(update_stock).delete(delete_stock))
         .route("/machines", get(list_machines).post(create_machine))
         .route("/machines/{id}", get(get_machine).delete(delete_machine))
+        .route("/machines/{id}/commands", post(send_command))
         .route("/machines/{id}/bays", get(list_bays))
         .route("/machines/{id}/bays/{unit}/{slot}", put(assign_bay))
         .route("/jobs", get(list_jobs).post(create_job))
@@ -220,6 +222,29 @@ pub async fn assign_bay(State(st): State<AppState>, Path((id, unit, slot)): Path
         .execute(&st.db).await?;
     Ok(Json(sqlx::query_as("SELECT * FROM material_bays WHERE machine_id = ? AND unit_index = ? AND slot_index = ?")
         .bind(id).bind(unit).bind(slot).fetch_one(&st.db).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CommandRequest { pub action: Command }
+
+#[derive(Serialize, ToSchema)]
+pub struct CommandAccepted { pub accepted: bool, pub action: Command }
+
+/// Send pause / resume / cancel to the printer's current job.
+///
+/// `202` means the command was handed to the printer, **not** that it has taken effect: watch `/ws/cockpit`
+/// for the resulting state (some printers take about a minute). `409` when the action does not fit the
+/// job's current state or another command was sent less than 10 s ago. `cancel` cannot be undone.
+#[utoipa::path(post, path = "/api/v1/machines/{id}/commands", tag = "machines", params(("id" = String, Path)), request_body = CommandRequest,
+    responses((status = 202, body = CommandAccepted), (status = 404), (status = 409), (status = 502)))]
+pub async fn send_command(State(st): State<AppState>, Path(id): Path<String>, Json(b): Json<CommandRequest>) -> AppResult<(StatusCode, Json<CommandAccepted>)> {
+    fetch_machine(&st, &id).await?;
+    match st.adapters.command(&id, b.action).await {
+        Ok(()) => Ok((StatusCode::ACCEPTED, Json(CommandAccepted { accepted: true, action: b.action }))),
+        Err(e @ (CommandError::NotApplicable(_) | CommandError::TooSoon(_))) => Err(AppError::Conflict(e.to_string())),
+        Err(e @ CommandError::NoAdapter) => Err(AppError::Unavailable(e.to_string())),
+        Err(CommandError::Adapter(e)) => Err(AppError::Unavailable(e.to_string())),
+    }
 }
 
 // ---------------- jobs ----------------

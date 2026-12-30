@@ -1,10 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, put } from "../lib/api";
+import { api, post, put } from "../lib/api";
 import { useLiveMachine } from "../lib/cockpit";
 import type { BayView, Job, Machine, Material, MaterialCheckLine, StockItem } from "../lib/types";
 import { BayPanel } from "../components/BayPanel";
-import { Badge, Card, Empty, ProgressBar, Swatch, fmtEta, fmtTemp } from "../components/ui";
+import { Badge, Card, Empty, ProgressBar, Swatch, btn, fmtEta, fmtTemp } from "../components/ui";
+
+type Action = "pause" | "resume" | "cancel";
+/** Job states that show a command has taken effect. */
+const EXPECTED: Record<Action, string[]> = { pause: ["paused", "cancelled", "failed", "completed"], resume: ["running", "cancelled", "failed", "completed"], cancel: ["cancelled", "failed", "completed"] };
+
+function JobControls({ state, pending, busy, onSend }: { state: string; pending: Action | null; busy: boolean; onSend: (a: Action) => void }) {
+  const active = state === "running" || state === "paused";
+  if (!active && !pending) return null;
+  const off = busy || pending !== null;
+  return (
+    <div className="flex items-center gap-2 pt-1">
+      {state === "running" && <button className={btn} disabled={off} onClick={() => onSend("pause")}>Pause</button>}
+      {state === "paused" && <button className={btn} disabled={off} onClick={() => onSend("resume")}>Resume</button>}
+      {active && <button className={`${btn} text-red-300`} disabled={off} onClick={() => onSend("cancel")}>Cancel print</button>}
+      {pending && <span className="text-xs text-amber-300">Sent {pending}; waiting for the printer…</span>}
+    </div>
+  );
+}
 
 export default function MachineCockpit() {
   const { id } = useParams();
@@ -19,6 +38,24 @@ export default function MachineCockpit() {
     mutationFn: (v: { unit: number; slot: number; stock: string | null }) => put(`/machines/${id}/bays/${v.unit}/${v.slot}`, { stock_item_id: v.stock }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["bays", id] }); qc.invalidateQueries({ queryKey: ["material-check"] }); },
   });
+  const [pending, setPending] = useState<{ action: Action; since: number } | null>(null);
+  const command = useMutation({
+    mutationFn: (action: Action) => post(`/machines/${id}/commands`, { action }),
+    onMutate: (action) => setPending({ action, since: Date.now() }),
+    onError: () => setPending(null),
+  });
+  // The request returns as soon as the command is queued; the printer may take about a minute (SparkX i7).
+  // Keep showing "waiting" until the job reaches the state the command should produce.
+  const jobState = live.job?.state;
+  useEffect(() => {
+    if (!pending || !jobState) return;
+    if (EXPECTED[pending.action].includes(jobState)) setPending(null);
+  }, [jobState, pending]);
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => setPending(null), 120_000);
+    return () => clearTimeout(t);
+  }, [pending]);
   const assignments = Object.fromEntries(bays.map((b) => [`${b.unit_index}-${b.slot_index}`, b.assigned ?? undefined]));
   const assignedElsewhere = Object.fromEntries(bays.filter((b) => b.stock_item_id).map((b) => [b.stock_item_id!, `${b.unit_index}-${b.slot_index}`]));
   // Material check follows the job the machine reports as active, else the newest running/queued job.
@@ -66,6 +103,12 @@ export default function MachineCockpit() {
                 <span>Layer {live.job.layer ?? "—"}/{live.job.total_layers ?? "—"}</span>
                 <span>ETA {fmtEta(live.job.eta_s)}</span>
               </div>
+              <JobControls state={live.job.state} pending={pending?.action ?? null} busy={command.isPending}
+                onSend={(a) => {
+                  if (a === "cancel" && !confirm(`Cancel "${live.job!.name}"? The print stops and cannot be resumed.`)) return;
+                  command.mutate(a);
+                }} />
+              {command.error && <p className="text-xs text-red-400">{command.error.message}</p>}
               {dbJob && <Consumption job={dbJob} stock={stock} materials={materials} />}
             </div>
           ) : <Empty>No active job</Empty>}

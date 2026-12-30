@@ -225,7 +225,8 @@ struct MachineCtx {
     has_cfs: bool,
     external_present: bool,
     last_written: f64,
-    last_state: Option<JobState>,
+    /// State last written to the jobs table (progress alone does not change while paused).
+    db_state: Option<JobState>,
     /// The printer was seen idle/heating (not printing) since this service started.
     saw_not_printing: bool,
 }
@@ -272,15 +273,16 @@ async fn handle(st: &AppState, ctx: &mut MachineCtx, ev: &CockpitEvent) -> Resul
 async fn job_event(st: &AppState, ctx: &mut MachineCtx, j: &JobProgress) -> Result<(), sqlx::Error> {
     let Some(state) = JobState::parse(&j.state) else { return Ok(()) };
     let Some(used_mm) = j.filament_used_mm else { return Ok(()) };
-    ctx.last_state = Some(state);
     let obs = Obs { state, used_mm, active: j.active_slot, has_cfs: ctx.has_cfs, external_present: ctx.external_present, fresh: ctx.saw_not_printing };
     let actions = ctx.tracker.observe(obs);
     let was_open = ctx.job_id.is_some();
     apply_with(st, &j.machine_id, ctx, actions, Some(j)).await?;
     // keep the stored progress/state fresh without writing on every update
-    if let (Some(id), true) = (ctx.job_id.clone(), was_open && (j.progress - ctx.last_written).abs() >= 0.01) {
+    let changed = (j.progress - ctx.last_written).abs() >= 0.01 || ctx.db_state != Some(state);
+    if let (Some(id), true) = (ctx.job_id.clone(), was_open && state.active() && changed) {
         sqlx::query("UPDATE jobs SET progress = ?, state = ? WHERE id = ? AND ended_at IS NULL").bind(j.progress).bind(state.as_str()).bind(id).execute(&st.db).await?;
         ctx.last_written = j.progress;
+        ctx.db_state = Some(state);
     }
     Ok(())
 }
@@ -296,6 +298,7 @@ async fn apply_with(st: &AppState, machine_id: &str, ctx: &mut MachineCtx, actio
                 let name = j.map_or("unknown", |j| j.name.as_str());
                 ctx.job_id = Some(open_job(st, machine_id, name).await?);
                 ctx.last_written = 0.0;
+                ctx.db_state = Some(JobState::Running);
                 tracing::info!(machine = machine_id, job = name, already_mm, "print started; tracking consumption");
             }
             Action::Book { slot, mm } => { if let Some(id) = ctx.job_id.clone() { book(st, machine_id, &id, slot, mm).await?; } }

@@ -9,14 +9,14 @@ use crate::{adapters::events::*, api, domain, models::*};
         api::health,
         api::list_materials, api::create_material, api::get_material, api::delete_material,
         api::list_stock, api::create_stock, api::get_stock, api::update_stock, api::delete_stock,
-        api::list_machines, api::create_machine, api::get_machine, api::delete_machine, api::list_bays, api::assign_bay,
+        api::list_machines, api::create_machine, api::get_machine, api::delete_machine, api::list_bays, api::assign_bay, api::send_command,
         api::list_jobs, api::create_job, api::get_job, api::material_check,
         api::list_profiles, api::create_profile, api::delete_profile, api::match_profiles,
         api::list_tokens, api::create_token, api::delete_token,
     ),
     components(schemas(
         Material, NewMaterial, StockItem, NewStockItem, UpdateStockItem, Machine, NewMachine, MaterialBay, AssignBay, BayView, AssignedStock,
-        Job, NewJob, Profile, NewProfile, ApiToken, NewToken, CreatedToken, api::Health, api::ProfileMatch,
+        Job, NewJob, Profile, NewProfile, ApiToken, NewToken, CreatedToken, api::Health, api::ProfileMatch, api::CommandRequest, api::CommandAccepted, crate::adapters::Command,
         domain::PlannedMaterial, domain::MaterialCheckLine, domain::CheckStatus,
         // WebSocket payloads (documented here since OpenAPI has no WS construct): GET /ws/cockpit
         CockpitEvent, Telemetry, BayState, BayUnit, BaySlot, JobProgress, ConnectionEvent, MachineState, SlotState, ConnectionStatus, Temp,
