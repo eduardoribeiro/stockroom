@@ -27,3 +27,6 @@ export type CockpitEvent = Telemetry | BayState | JobProgress | ConnectionEvent;
 
 export interface AssignedStock { stock_item_id: string; material_id: string; material_name: string; material_class: string; color_hex: string | null; remaining_qty: number; initial_qty: number; unit: string }
 export interface BayView { id: string; machine_id: string; unit_index: number; slot_index: number; stock_item_id: string | null; state: string; assigned: AssignedStock | null }
+export interface RegistryMachine { id: string; name: string; brand: string }
+export interface RegistryStatus { url: string; snapshot: { source: string; sha256: string; fetched_at: string; counts: Record<string, number> } | null; machines: RegistryMachine[] }
+export interface ImportReport { materials_created: number; materials_updated: number; profiles_created: number; profiles_updated: number; skipped: { kind: string; id: string; reason: string }[] }

@@ -58,9 +58,22 @@ Printers without a CFS (e.g. K1) get a single "Toolhead" slot to assign a spool 
 ## Known limitations
 
 - With `STOCKROOM_REQUIRE_TOKEN=true` the bundled UI and `/ws/cockpit` are not authenticated by a browser-friendly flow yet (the API client reads a token from `localStorage["stockroom.token"]`); keep it off on a trusted LAN or put a reverse proxy with auth in front.
-- Registry (openmakerdb) import is not implemented yet.
 - Consumption tracking has only been exercised with the mock printer and a fake Moonraker server, not yet on a real K1/K2/SparkX i7 print. Compare a print's booked grams with the spool's weight before relying on it.
 - The learned pull-back reserve is kept in memory (it restarts from 120 mm after a restart), and booking a print from the external spool is untested on hardware.
 - Pause/resume/cancel have only been run against the mock and a fake Moonraker, not a real printer. The SparkX i7 is documented to never answer pause/resume and to take about a minute: the API therefore returns `202` once the command is queued and the UI waits for the job state to change. Commands to one machine are spaced at least 10 s apart.
 - Frontend API types in `src/lib/types.ts` are hand-written, not generated from OpenAPI.
 - The Dockerfile has not been built in the authoring environment (Docker unavailable there).
+
+## Registry import (openmakerdb)
+
+Settings → Registry downloads `fdm.json` from `STOCKROOM_REGISTRY_URL` (default
+`https://eduardoribeiro.github.io/openmakerdb/v1`), verifies it against the SHA-256 in that registry's `index.json`, and imports it.
+Without internet access, upload an `fdm.json` instead.
+
+- Materials and capability-match profiles are added (or updated in place on re-import) with their `registry_id` and `provenance`.
+  Variants are kept under `specs.variants`. Local records are never changed.
+- Registry machines are **not** created as machines. Link your own machine to a model (Settings → Machines, or at creation):
+  that copies the model's capabilities and attaches the model's machine-specific profiles. Unlinking removes them again.
+  The registry has no entry for your printer? Leave it unlinked and add local profiles.
+- Only FDM records are imported for now; the import report lists everything skipped and why.
+- Editing an imported material or profile is overwritten by the next import. Copy it first if you want to keep changes.

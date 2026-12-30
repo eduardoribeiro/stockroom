@@ -7,6 +7,7 @@ pub mod embed;
 pub mod error;
 pub mod models;
 pub mod openapi;
+pub mod registry;
 pub mod state;
 pub mod ws;
 

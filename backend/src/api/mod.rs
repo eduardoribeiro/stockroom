@@ -38,6 +38,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/profiles/{id}", delete(delete_profile))
         .route("/tokens", get(list_tokens).post(create_token))
         .route("/tokens/{id}", delete(delete_token))
+        .merge(crate::registry::router())
         .layer(middleware::from_fn_with_state(state, auth));
     Router::new().route("/health", get(health)).merge(protected)
 }
@@ -164,6 +165,10 @@ pub async fn create_machine(State(st): State<AppState>, Json(b): Json<NewMachine
         .bind(&id).bind(&b.tech_type).bind(&b.name).bind(&b.adapter_kind).bind(b.connection.to_string())
         .bind(b.capabilities.to_string()).bind(&b.registry_id).bind(&t).bind(&t).execute(&st.db).await?;
     st.adapters.start(id.clone(), adapter);
+    // Picking a registry model at creation copies its capabilities and attaches its profiles.
+    if let Some(rid) = &b.registry_id {
+        if let Err(e) = crate::registry::link_machine(&st.db, &id, Some(rid)).await { tracing::warn!(machine = %id, registry_id = %rid, "could not link registry model: {e}"); }
+    }
     Ok((StatusCode::CREATED, Json(fetch_machine(&st, &id).await?)))
 }
 
