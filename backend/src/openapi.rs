@@ -1,0 +1,29 @@
+use utoipa::OpenApi;
+
+use crate::{adapters::events::*, api, domain, models::*};
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "Stockroom API", version = "0.1.0", description = "Materials, stock and live machine management."),
+    paths(
+        api::health,
+        api::list_materials, api::create_material, api::get_material, api::delete_material,
+        api::list_stock, api::create_stock, api::get_stock, api::update_stock, api::delete_stock,
+        api::list_machines, api::create_machine, api::get_machine, api::delete_machine, api::list_bays, api::assign_bay,
+        api::list_jobs, api::create_job, api::get_job, api::material_check,
+        api::list_profiles, api::create_profile, api::delete_profile, api::match_profiles,
+        api::list_tokens, api::create_token, api::delete_token,
+    ),
+    components(schemas(
+        Material, NewMaterial, StockItem, NewStockItem, UpdateStockItem, Machine, NewMachine, MaterialBay, AssignBay,
+        Job, NewJob, Profile, NewProfile, ApiToken, NewToken, CreatedToken, api::Health, api::ProfileMatch,
+        domain::PlannedMaterial, domain::MaterialCheckLine, domain::CheckStatus,
+        // WebSocket payloads (documented here since OpenAPI has no WS construct): GET /ws/cockpit
+        CockpitEvent, Telemetry, BayState, BayUnit, BaySlot, JobProgress, ConnectionEvent, MachineState, SlotState, ConnectionStatus, Temp,
+    )),
+    tags(
+        (name = "inventory"), (name = "machines"), (name = "jobs"), (name = "profiles"),
+        (name = "developer"), (name = "system")
+    )
+)]
+pub struct ApiDoc;
