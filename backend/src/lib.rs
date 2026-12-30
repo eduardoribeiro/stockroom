@@ -1,5 +1,6 @@
 pub mod adapters;
 pub mod api;
+pub mod consumption;
 pub mod db;
 pub mod domain;
 pub mod embed;

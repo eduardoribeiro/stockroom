@@ -38,6 +38,8 @@ pub struct BayUnit {
     pub unit_index: i64,
     /// e.g. "CFS", "AMS"
     pub name: String,
+    pub humidity_pct: Option<f64>,
+    pub temp_c: Option<f64>,
     pub slots: Vec<BaySlot>,
 }
 
@@ -53,12 +55,15 @@ pub struct JobProgress {
     pub machine_id: String,
     pub job_id: String,
     pub name: String,
+    /// `running`, `paused`, or a final `completed` / `cancelled` / `failed`.
     pub state: String,
     /// 0.0..=1.0
     pub progress: f64,
     pub layer: Option<u32>,
     pub total_layers: Option<u32>,
     pub eta_s: Option<u64>,
+    /// Cumulative filament extruded by this print, as reported by the printer (can drop on pull-back).
+    pub filament_used_mm: Option<f64>,
     pub active_slot: Option<(i64, i64)>,
     pub ts: String,
 }
@@ -104,3 +109,7 @@ impl CockpitEvent {
 }
 
 pub fn now() -> String { chrono::Utc::now().to_rfc3339() }
+
+/// Synthetic bay-unit indices (real CFS/AMS units use 0..=3).
+pub const TOOLHEAD_UNIT: i64 = 254;
+pub const EXTERNAL_UNIT: i64 = 255;

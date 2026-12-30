@@ -108,6 +108,26 @@ pub struct MaterialBay {
     pub updated_at: String,
 }
 
+/// The spool currently assigned to a bay, with what is left of it.
+#[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
+pub struct AssignedStock {
+    pub stock_item_id: String,
+    pub material_id: String,
+    pub material_name: String,
+    pub material_class: String,
+    pub color_hex: Option<String>,
+    pub remaining_qty: f64,
+    pub initial_qty: f64,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BayView {
+    #[serde(flatten)]
+    pub bay: MaterialBay,
+    pub assigned: Option<AssignedStock>,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct AssignBay {
     /// `null` unloads the slot.
@@ -129,6 +149,8 @@ pub struct Job {
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub created_at: String,
+    /// Filament that was extruded but could not be booked to a spool.
+    pub unbooked_mm: f64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

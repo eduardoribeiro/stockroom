@@ -103,7 +103,9 @@ impl AdapterManager {
                 sink.emit(CockpitEvent::Connection(ConnectionEvent {
                     machine_id: machine_id.clone(), status: ConnectionStatus::Connecting, message: None, ts: now(),
                 }));
+                let started = tokio::time::Instant::now();
                 let res = adapter.run(&machine_id, &sink).await;
+                if started.elapsed() > Duration::from_secs(60) { backoff = Duration::from_secs(1); } // it was healthy for a while
                 let msg = match &res { Ok(()) => "adapter exited".to_owned(), Err(e) => e.to_string() };
                 tracing::warn!(machine = %machine_id, kind = adapter.kind(), "adapter stopped: {msg}");
                 sink.emit(CockpitEvent::Connection(ConnectionEvent {

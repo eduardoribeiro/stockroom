@@ -42,10 +42,10 @@ function General() {
 function Machines() {
   const qc = useQueryClient();
   const { data: machines = [] } = useQuery({ queryKey: ["machines"], queryFn: () => api<Machine[]>("/machines") });
-  const [f, setF] = useState({ name: "", adapter_kind: "mock", host: "" });
+  const [f, setF] = useState({ name: "", adapter_kind: "mock", host: "", port: "7125", api_key: "" });
   const refresh = () => qc.invalidateQueries({ queryKey: ["machines"] });
   const add = useMutation({
-    mutationFn: () => post("/machines", { name: f.name, adapter_kind: f.adapter_kind, connection: f.host ? { host: f.host } : {} }),
+    mutationFn: () => post("/machines", { name: f.name, adapter_kind: f.adapter_kind, connection: f.adapter_kind === "moonraker" ? { host: f.host, port: Number(f.port) || 7125, ...(f.api_key ? { api_key: f.api_key } : {}) } : {} }),
     onSuccess: () => { setF({ ...f, name: "" }); refresh(); },
   });
   const remove = useMutation({ mutationFn: (id: string) => del(`/machines/${id}`), onSuccess: refresh });
@@ -64,9 +64,13 @@ function Machines() {
       <form className="mt-4 flex flex-wrap items-end gap-2 border-t border-zinc-800 pt-4" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <input required className={input} placeholder="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <select className={input} value={f.adapter_kind} onChange={(e) => setF({ ...f, adapter_kind: e.target.value })}>
-          <option value="mock">Mock (demo)</option><option value="moonraker">Moonraker (stub)</option>
+          <option value="mock">Mock (demo)</option><option value="moonraker">Moonraker / Klipper</option>
         </select>
-        {f.adapter_kind === "moonraker" && <input className={input} placeholder="Host" value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} />}
+        {f.adapter_kind === "moonraker" && (<>
+          <input required className={input} placeholder="Host or IP" value={f.host} onChange={(e) => setF({ ...f, host: e.target.value })} />
+          <input className={`${input} w-20`} placeholder="Port" inputMode="numeric" value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} />
+          <input className={input} type="password" autoComplete="off" placeholder="API key (optional)" value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value })} />
+        </>)}
         <button className={btnPrimary}>Add machine</button>
       </form>
       {add.error && <p className="mt-2 text-sm text-red-400">{String(add.error.message)}</p>}

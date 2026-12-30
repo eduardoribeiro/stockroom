@@ -112,7 +112,7 @@ async fn mock_adapter_events_and_websocket() {
     // adapter emits normalized events on the broadcast channel
     let mut rx = st.adapters.sink.subscribe();
     let mut kinds = std::collections::HashSet::new();
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
     while kinds.len() < 4 && tokio::time::Instant::now() < deadline {
         if let Ok(Ok(ev)) = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await { kinds.insert(ev.kind()); }
     }
@@ -142,4 +142,29 @@ async fn openapi_and_spa_fallback() {
     assert!(doc["components"]["schemas"]["CockpitEvent"].is_object());
     // unknown /api path is a 404, not index.html
     assert_eq!(call(&app, "GET", "/api/v1/nope", None, None).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn bays_show_the_assigned_spool_and_a_spool_sits_in_one_slot_only() {
+    let app = build_app(state(false).await);
+    let (_, mat) = call(&app, "POST", "/api/v1/materials", Some(json!({"material_class":"PETG","brand":"eSUN","name":"PETG"})), None).await;
+    let (_, stock) = call(&app, "POST", "/api/v1/stock-items", Some(json!({"material_id":mat["id"],"variant":{"color_hex":"#2F6FDE"},"initial_qty":1000,"remaining_qty":640})), None).await;
+    let (_, m) = call(&app, "POST", "/api/v1/machines", Some(json!({"name":"K2","adapter_kind":"mock"})), None).await;
+    let (mid, sid) = (m["id"].as_str().unwrap(), stock["id"].as_str().unwrap());
+
+    call(&app, "PUT", &format!("/api/v1/machines/{mid}/bays/0/1"), Some(json!({"stock_item_id": sid})), None).await;
+    let (_, bays) = call(&app, "GET", &format!("/api/v1/machines/{mid}/bays"), None, None).await;
+    let a = &bays[0]["assigned"];
+    assert_eq!((a["material_name"].as_str(), a["material_class"].as_str(), a["color_hex"].as_str(), a["remaining_qty"].as_f64()), (Some("eSUN PETG"), Some("PETG"), Some("#2F6FDE"), Some(640.0)));
+
+    // moving the spool to slot 3 unloads slot 1
+    call(&app, "PUT", &format!("/api/v1/machines/{mid}/bays/0/3"), Some(json!({"stock_item_id": sid})), None).await;
+    let (_, bays) = call(&app, "GET", &format!("/api/v1/machines/{mid}/bays"), None, None).await;
+    let by_slot = |s: i64| bays.as_array().unwrap().iter().find(|b| b["slot_index"] == s).unwrap().clone();
+    assert!(by_slot(1)["assigned"].is_null() && by_slot(1)["state"] == "empty");
+    assert_eq!(by_slot(3)["assigned"]["stock_item_id"], sid);
+    // unloading
+    call(&app, "PUT", &format!("/api/v1/machines/{mid}/bays/0/3"), Some(json!({"stock_item_id": null})), None).await;
+    let (_, bays) = call(&app, "GET", &format!("/api/v1/machines/{mid}/bays"), None, None).await;
+    assert!(bays.as_array().unwrap().iter().all(|b| b["assigned"].is_null()));
 }

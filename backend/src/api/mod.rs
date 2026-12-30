@@ -177,9 +177,21 @@ pub async fn delete_machine(State(st): State<AppState>, Path(id): Path<String>) 
     Ok(r)
 }
 
-#[utoipa::path(get, path = "/api/v1/machines/{id}/bays", tag = "machines", params(("id" = String, Path)), responses((status = 200, body = Vec<MaterialBay>)))]
-pub async fn list_bays(State(st): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Vec<MaterialBay>>> {
-    Ok(Json(sqlx::query_as("SELECT * FROM material_bays WHERE machine_id = ? ORDER BY unit_index, slot_index").bind(id).fetch_all(&st.db).await?))
+#[utoipa::path(get, path = "/api/v1/machines/{id}/bays", tag = "machines", params(("id" = String, Path)), responses((status = 200, body = Vec<BayView>)))]
+pub async fn list_bays(State(st): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Vec<BayView>>> {
+    let bays: Vec<MaterialBay> = sqlx::query_as("SELECT * FROM material_bays WHERE machine_id = ? ORDER BY unit_index, slot_index").bind(id).fetch_all(&st.db).await?;
+    let mut out = Vec::with_capacity(bays.len());
+    for bay in bays {
+        let assigned = match &bay.stock_item_id {
+            None => None,
+            Some(sid) => sqlx::query_as::<_, AssignedStock>(
+                "SELECT s.id AS stock_item_id, m.id AS material_id, TRIM(m.brand || ' ' || m.name) AS material_name, m.material_class,
+                        json_extract(s.variant, '$.color_hex') AS color_hex, s.remaining_qty, s.initial_qty, s.unit
+                 FROM stock_items s JOIN materials m ON m.id = s.material_id WHERE s.id = ?").bind(sid).fetch_optional(&st.db).await?,
+        };
+        out.push(BayView { bay, assigned });
+    }
+    Ok(Json(out))
 }
 
 #[utoipa::path(put, path = "/api/v1/machines/{id}/bays/{unit}/{slot}", tag = "machines",
@@ -197,6 +209,11 @@ pub async fn assign_bay(State(st): State<AppState>, Path((id, unit, slot)): Path
             ("loaded", json!({ "material_class": class, "name": name, "color_hex": v.get("color_hex"), "remaining": rem }))
         }
     };
+    if let Some(sid) = &b.stock_item_id {
+        // a physical spool can only be in one slot: unload it from wherever else it was
+        sqlx::query("UPDATE material_bays SET stock_item_id = NULL, state = 'empty', material_snapshot = '{}', updated_at = ? WHERE stock_item_id = ? AND NOT (machine_id = ? AND unit_index = ? AND slot_index = ?)")
+            .bind(now()).bind(sid).bind(&id).bind(unit).bind(slot).execute(&st.db).await?;
+    }
     sqlx::query("INSERT INTO material_bays (id, machine_id, unit_index, slot_index, stock_item_id, state, material_snapshot, updated_at) VALUES (?,?,?,?,?,?,?,?)
         ON CONFLICT(machine_id, unit_index, slot_index) DO UPDATE SET stock_item_id = excluded.stock_item_id, state = excluded.state, material_snapshot = excluded.material_snapshot, updated_at = excluded.updated_at")
         .bind(new_id()).bind(&id).bind(unit).bind(slot).bind(&b.stock_item_id).bind(state).bind(snapshot.to_string()).bind(now())

@@ -15,7 +15,7 @@ use crate::{adapters::events::*, api, domain, models::*};
         api::list_tokens, api::create_token, api::delete_token,
     ),
     components(schemas(
-        Material, NewMaterial, StockItem, NewStockItem, UpdateStockItem, Machine, NewMachine, MaterialBay, AssignBay,
+        Material, NewMaterial, StockItem, NewStockItem, UpdateStockItem, Machine, NewMachine, MaterialBay, AssignBay, BayView, AssignedStock,
         Job, NewJob, Profile, NewProfile, ApiToken, NewToken, CreatedToken, api::Health, api::ProfileMatch,
         domain::PlannedMaterial, domain::MaterialCheckLine, domain::CheckStatus,
         // WebSocket payloads (documented here since OpenAPI has no WS construct): GET /ws/cockpit

@@ -2,7 +2,7 @@
 
 Self-hosted workshop app for materials inventory and live machine management. One Rust binary serves the API, the WebSocket feed and the embedded React UI; data lives in SQLite.
 
-**Status:** Phase 1 (FDM MVP). Only the `mock` adapter produces data; `moonraker` is a stub. The schema is polymorphic (`tech_type` + JSON `specs`) so resin and other technologies need no migration rewrite.
+**Status:** Phase 1 (FDM MVP). The `mock` adapter simulates a printer; the `moonraker` adapter (Klipper) reports temperatures and job progress. Multi-material (CFS/AMS) bay state from real printers is not mapped yet. The schema is polymorphic (`tech_type` + JSON `specs`) so resin and other technologies need no migration rewrite.
 
 ## Run
 
@@ -34,6 +34,18 @@ No Docker? Build and run directly:
 | `STOCKROOM_SEED_DEMO` | `true` (`false` in the image) | seed a demo mock machine into an empty DB |
 | `STOCKROOM_REQUIRE_TOKEN` | `false` | require a bearer token on `/api/v1/*` (create tokens in Settings → Developer) |
 
+## How consumption tracking works
+
+Assign a spool to each slot in the machine cockpit (a spool sits in one slot at a time; assigning it elsewhere moves it). While a print runs, Stockroom books the filament the printer reports (`print_stats.filament_used`) to the spool in the slot that is **positively feeding**, and records each deduction in `stock_adjustments` and on the job. The rules follow the [`filaman-creality-cfs`](../filaman-creality-cfs) driver, which was verified on a K1, K2 and SparkX i7:
+
+- nothing is booked to a guessed spool: with no active slot, or no spool assigned to it, the length is recorded as *not booked* on the job;
+- during a tool change (every tray reads "not active", ~14 mm extruded) the length is held and charged to the incoming tray;
+- the printer pulls filament back before swapping trays (the counter drops ~36-85 mm): the last 120 mm of the feeding tray are held back and the pull-back is credited off them. The reserve learns 1.5x the longest pull-back seen (cap 400 mm);
+- a print with no active tray and an external spool is charged to the external spool;
+- if Stockroom starts while a print is already running, the filament extruded before that is **not** booked (the slot then is unknown); prints Stockroom saw start are booked in full, including the prime line.
+
+Printers without a CFS (e.g. K1) get a single "Toolhead" slot to assign a spool to. A spool's colour is never used for matching, only its material class: the printer's palette is fixed and rarely equals a real spool's colour. A warning is shown when the printer reports a different material than the assigned spool.
+
 ## Layout
 
 - `backend/` — axum + sqlx + utoipa. `src/adapters/` holds the `PrinterAdapter` trait, `MockAdapter` and the `MoonrakerAdapter` stub; `/ws/cockpit` streams normalized `CockpitEvent`s (`?machine_id=` filters). OpenAPI at `/api/openapi.json`, UI at `/api/docs`.
@@ -43,5 +55,8 @@ No Docker? Build and run directly:
 
 - With `STOCKROOM_REQUIRE_TOKEN=true` the bundled UI and `/ws/cockpit` are not authenticated by a browser-friendly flow yet (the API client reads a token from `localStorage["stockroom.token"]`); keep it off on a trusted LAN or put a reverse proxy with auth in front.
 - Registry (openmakerdb) import is not implemented yet.
+- Consumption tracking has only been exercised with the mock printer and a fake Moonraker server, not yet on a real K1/K2/SparkX i7 print. Compare a print's booked grams with the spool's weight before relying on it.
+- The learned pull-back reserve is kept in memory (it restarts from 120 mm after a restart), and booking a print from the external spool is untested on hardware.
+- `pause`/`resume`/`cancel` exist in the adapter but are not exposed in the API/UI yet. (SparkX i7 firmware never answers pause/resume requests; the adapter does not wait for replies.)
 - Frontend API types in `src/lib/types.ts` are hand-written, not generated from OpenAPI.
 - The Dockerfile has not been built in the authoring environment (Docker unavailable there).

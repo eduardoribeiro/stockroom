@@ -23,6 +23,7 @@ async fn main() -> anyhow::Result<()> {
     if env_bool("STOCKROOM_SEED_DEMO", true) { db::seed_demo(&pool).await?; }
     let state = AppState { db: pool, adapters: AdapterManager::new(), require_token: env_bool("STOCKROOM_REQUIRE_TOKEN", false) };
     start_adapters(&state).await?;
+    stockroom::consumption::spawn(state.clone());
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("stockroom listening on http://{bind} (api docs at /api/docs)");
